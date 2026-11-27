@@ -1,5 +1,4 @@
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core";
-import { reset } from "drizzle-seed";
 
 /**
  * Reset database with enhanced error handling and logging.
@@ -39,6 +38,9 @@ export async function resetDatabase(
       logger.log("Resetting database...");
     }
 
+    // Loaded on first use, so importing `sizzler/node` (every test database
+    // does) doesn't pay drizzle-seed's load of about a second.
+    const { reset } = await import("drizzle-seed");
     await reset(db, schema);
 
     if (verbose) {
