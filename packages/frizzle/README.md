@@ -378,7 +378,8 @@ QueryDescriptor (enriched)
 - **[Getting Started](docs/getting-started.md)** — Both approaches, architecture overview, what each step produces
 - **[Descriptors](docs/descriptors.md)** — QueryDescriptor and WriteDescriptor as database-agnostic IRs
 - **[Interceptors](docs/interceptors.md)** — Pipeline concept, reference implementations, writing your own
-- **[Query Language](docs/query-language.md)** — Complete syntax reference with examples for every operator
+- **[Query Language](docs/query-language.md)** — Complete syntax reference with examples for every operator (v1 legacy wire)
+- **[Filter wire formats](../../docs/platform/filter-wire-formats.md)** — Platform design: one AST, legacy + colon encodings (v2 proposed)
 - **[Schema Validation](docs/schema-validation.md)** — Field types, operator compatibility, runtime enums
 - **[Error Handling](docs/error-handling.md)** — Result types, error codes, resilient patterns
 - **[Query Spec (EBNF)](docs/query-spec.md)** — Formal grammar
