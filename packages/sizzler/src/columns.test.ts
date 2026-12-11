@@ -1,4 +1,11 @@
-import { index as sqliteIndex, uniqueIndex as sqliteUniqueIndex } from "drizzle-orm/sqlite-core";
+import type { SQL } from "drizzle-orm";
+import {
+  getTableConfig,
+  index as sqliteIndex,
+  SQLiteDialect,
+  uniqueIndex as sqliteUniqueIndex,
+  type SQLiteColumnBuilder,
+} from "drizzle-orm/sqlite-core";
 import { describe, expect, test } from "vitest";
 import {
   boolean,
@@ -15,190 +22,162 @@ import {
   updatedAt,
 } from "./columns/index.js";
 
+/** The column `builder` makes, as drizzle (and drizzle-kit) reads it from a table. */
+function built(builder: SQLiteColumnBuilder) {
+  return getTableConfig(table("t", { c: builder })).columns[0]!;
+}
+
+/** A SQL default as the statement text drizzle-kit writes. */
+function sqlText(value: unknown): string {
+  return new SQLiteDialect().sqlToQuery(value as SQL).sql;
+}
+
+const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+
 describe("Column Factories", () => {
   describe("primaryKey", () => {
-    test("creates a text column named 'id' by default", () => {
-      const col = primaryKey();
-      // Check it's a column builder - we can't easily inspect internals,
-      // but we can verify it can be used in a table definition
-      const testTable = table("test", {
-        id: col,
+    test("makes a required text primary key named 'id' by default", () => {
+      expect(built(primaryKey())).toMatchObject({
+        name: "id",
+        columnType: "SQLiteText",
+        primary: true,
+        notNull: true,
       });
-      expect(testTable).toBeDefined();
     });
 
-    test("accepts custom column name", () => {
-      const col = primaryKey("custom_id");
-      const testTable = table("test", {
-        custom_id: col,
-      });
-      expect(testTable).toBeDefined();
+    test("takes a custom column name", () => {
+      expect(built(primaryKey("custom_id")).name).toBe("custom_id");
     });
 
-    test("generates ULID values", () => {
-      const col = primaryKey();
-      // The $defaultFn is set on the column - we can test ULID generation indirectly
-      // by verifying the column has the expected properties
-      expect(col).toBeDefined();
+    test("defaults to a fresh ULID on each insert", () => {
+      const makeId = built(primaryKey()).defaultFn!;
+      const first = makeId();
+      const second = makeId();
+
+      expect(first).toMatch(ULID);
+      expect(second).toMatch(ULID);
+      expect(second).not.toBe(first);
     });
   });
 
   describe("foreignKey", () => {
-    // Create a reference table for FK tests
-    const users = table("users", {
-      id: primaryKey(),
+    const users = table("users", { id: primaryKey() });
+
+    /** The one foreign key of a table whose `userId` column is `builder`. */
+    function reference(builder: SQLiteColumnBuilder) {
+      const config = getTableConfig(table("t", { id: primaryKey(), userId: builder }));
+      const key = config.foreignKeys[0]!;
+      const { columns, foreignColumns, foreignTable } = key.reference();
+      return {
+        column: config.columns.find((c) => c.name === "user_id")!,
+        from: columns.map((c) => c.name),
+        to: `${getTableConfig(foreignTable).name}.${foreignColumns.map((c) => c.name).join()}`,
+        onDelete: key.onDelete,
+        onUpdate: key.onUpdate,
+      };
+    }
+
+    test("makes a text column referencing the target, matching ULID primary keys", () => {
+      const fk = reference(foreignKey("user_id", users.id));
+
+      expect(fk.column.columnType).toBe("SQLiteText");
+      expect(fk).toMatchObject({ from: ["user_id"], to: "users.id" });
     });
 
-    test("creates text foreign key by default (matches ULID primary keys)", () => {
-      const col = foreignKey("user_id", users.id);
-      const testTable = table("test", {
-        id: primaryKey(),
-        userId: col,
-      });
-      expect(testTable).toBeDefined();
+    test("makes an integer column when type is 'integer'", () => {
+      expect(reference(foreignKey("user_id", users.id, "integer")).column.columnType).toBe("SQLiteInteger");
     });
 
-    test("creates integer foreign key when type is 'integer'", () => {
-      const col = foreignKey("user_id", users.id, "integer");
-      const testTable = table("test", {
-        id: primaryKey(),
-        userId: col,
-      });
-      expect(testTable).toBeDefined();
+    test("carries cascade actions", () => {
+      const fk = reference(foreignKey("user_id", users.id, "text", { onDelete: "cascade", onUpdate: "cascade" }));
+
+      expect(fk).toMatchObject({ onDelete: "cascade", onUpdate: "cascade" });
     });
 
-    test("accepts cascade action options", () => {
-      const col = foreignKey("user_id", users.id, "text", {
-        onDelete: "cascade",
-        onUpdate: "cascade",
-      });
-      const testTable = table("test", {
-        id: primaryKey(),
-        userId: col,
-      });
-      expect(testTable).toBeDefined();
-    });
-
-    test("accepts set null action", () => {
-      const col = foreignKey("user_id", users.id, "text", {
-        onDelete: "set null",
-      });
-      expect(col).toBeDefined();
+    test("carries set null on delete", () => {
+      expect(reference(foreignKey("user_id", users.id, "text", { onDelete: "set null" })).onDelete).toBe("set null");
     });
   });
 
   describe("timestamp", () => {
-    test("creates integer column in timestamp mode", () => {
-      const col = timestamp("occurred_at");
-      const testTable = table("test", {
-        id: primaryKey(),
-        occurredAt: col,
+    test("makes a nullable integer column read as a Date in seconds", () => {
+      expect(built(timestamp("occurred_at"))).toMatchObject({
+        name: "occurred_at",
+        columnType: "SQLiteTimestamp",
+        mode: "timestamp",
+        notNull: false,
       });
-      expect(testTable).toBeDefined();
     });
   });
 
   describe("createdAt", () => {
-    test("creates timestamp column with default", () => {
-      const col = createdAt();
-      const testTable = table("test", {
-        id: primaryKey(),
-        createdAt: col,
-      });
-      expect(testTable).toBeDefined();
-    });
+    test("is a required 'created_at' timestamp the database fills in", () => {
+      const column = built(createdAt());
 
-    test("column is named 'created_at'", () => {
-      const col = createdAt();
-      // The column should be usable in a table
-      expect(col).toBeDefined();
+      expect(column).toMatchObject({ name: "created_at", mode: "timestamp", notNull: true });
+      expect(sqlText(column.default)).toBe("(unixepoch())");
+      expect(column.onUpdateFn).toBeUndefined();
     });
   });
 
   describe("updatedAt", () => {
-    test("creates timestamp column with default", () => {
-      const col = updatedAt();
-      const testTable = table("test", {
-        id: primaryKey(),
-        updatedAt: col,
-      });
-      expect(testTable).toBeDefined();
+    test("is a required 'updated_at' timestamp, set again on every update", () => {
+      const column = built(updatedAt());
+
+      expect(column).toMatchObject({ name: "updated_at", mode: "timestamp", notNull: true });
+      expect(sqlText(column.default)).toBe("(unixepoch())");
+      expect(column.onUpdateFn!()).toBeInstanceOf(Date);
     });
   });
 
   describe("boolean", () => {
-    test("creates integer column in boolean mode", () => {
-      const col = boolean("is_active");
-      const testTable = table("test", {
-        id: primaryKey(),
-        isActive: col,
+    test("makes an integer column read as a boolean", () => {
+      expect(built(boolean("is_active"))).toMatchObject({
+        name: "is_active",
+        columnType: "SQLiteBoolean",
+        mode: "boolean",
       });
-      expect(testTable).toBeDefined();
     });
   });
 
   describe("enums", () => {
     const statusValues = ["pending", "active", "completed"] as const;
 
-    test("creates text column with enum values", () => {
-      const col = enums("status", statusValues);
-      const testTable = table("test", {
-        id: primaryKey(),
-        status: col,
+    test("makes a text column limited to the values", () => {
+      expect(built(enums("status", statusValues))).toMatchObject({
+        name: "status",
+        columnType: "SQLiteText",
+        enumValues: ["pending", "active", "completed"],
       });
-      expect(testTable).toBeDefined();
     });
 
-    test("defaults to first value when no default specified", () => {
-      const col = enums("status", statusValues);
-      // The default should be set to the first value
-      expect(col).toBeDefined();
+    test("defaults to the first value when no default is given", () => {
+      expect(built(enums("status", statusValues)).default).toBe("pending");
     });
 
-    test("accepts custom default value", () => {
-      const col = enums("status", statusValues, "active");
-      expect(col).toBeDefined();
+    test("takes a custom default value", () => {
+      expect(built(enums("status", statusValues, "active")).default).toBe("active");
     });
 
-    test("works with single value enum", () => {
-      const singleValues = ["only"] as const;
-      const col = enums("type", singleValues);
-      expect(col).toBeDefined();
+    test("works with a single value", () => {
+      expect(built(enums("type", ["only"] as const))).toMatchObject({ enumValues: ["only"], default: "only" });
     });
   });
 
   describe("jsonArray", () => {
-    test("creates text column with JSON mode", () => {
-      const col = jsonArray<string[]>("tags");
-      const testTable = table("test", {
-        id: primaryKey(),
-        tags: col,
-      });
-      expect(testTable).toBeDefined();
-    });
-
-    test("works with typed arrays", () => {
-      interface Tag {
-        id: string;
-        name: string;
-      }
-      const col = jsonArray<Tag[]>("tags");
-      expect(col).toBeDefined();
+    test("makes a text column read as JSON", () => {
+      expect(built(jsonArray<string[]>("tags"))).toMatchObject({ name: "tags", columnType: "SQLiteTextJson" });
     });
   });
 
   describe("Integration: Full table definition", () => {
-    test("can create a complete table with all column types", () => {
-      const users = table("users", {
-        id: primaryKey(),
-      });
-
-      const taskPriority = ["low", "medium", "high"] as const;
+    test("builds a table from every column type, in order", () => {
+      const users = table("users", { id: primaryKey() });
 
       const tasks = table("tasks", {
         id: primaryKey(),
         title: text("title").notNull(),
-        priority: enums("priority", taskPriority, "medium"),
+        priority: enums("priority", ["low", "medium", "high"] as const, "medium"),
         isCompleted: boolean("is_completed"),
         assigneeId: foreignKey("assignee_id", users.id),
         tags: jsonArray<string[]>("tags"),
@@ -207,7 +186,20 @@ describe("Column Factories", () => {
         updatedAt: updatedAt(),
       });
 
-      expect(tasks).toBeDefined();
+      const config = getTableConfig(tasks);
+      expect(config.name).toBe("tasks");
+      expect(config.columns.map((c) => c.name)).toEqual([
+        "id",
+        "title",
+        "priority",
+        "is_completed",
+        "assignee_id",
+        "tags",
+        "due_at",
+        "created_at",
+        "updated_at",
+      ]);
+      expect(config.foreignKeys).toHaveLength(1);
     });
   });
 

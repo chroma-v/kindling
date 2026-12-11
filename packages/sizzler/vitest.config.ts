@@ -2,6 +2,10 @@ import { defineProject } from "vitest/config";
 
 export default defineProject({
   test: {
+    // Undo every spyOn/stubGlobal/stubEnv before each test: docs/testing-guide.md#4-clean-up-mocks-between-tests
+    restoreMocks: true,
+    unstubGlobals: true,
+    unstubEnvs: true,
     name: "sizzler",
     globals: true,
     environment: "node",
